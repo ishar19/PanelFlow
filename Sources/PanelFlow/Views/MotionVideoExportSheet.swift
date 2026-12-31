@@ -9,7 +9,8 @@ struct MotionVideoExportSheet: View {
 
     enum ExportEngine: String, CaseIterable, Identifiable {
         case localMotion = "Local Motion"
-        case googleVeo = "AI Video (Veo 3.1)"
+        case freeLocalAI = "Free Local AI"
+        case googleVeo = "Veo 3.1 Cloud"
         var id: String { rawValue }
     }
 
@@ -32,6 +33,18 @@ struct MotionVideoExportSheet: View {
     @State private var kenBurns: Bool = true
     @State private var establishingShot: Bool = false
     @State private var burnCaptions: Bool = false
+
+    // Free Local AI (Apple MLX) state
+    @State private var mlxRuntimeReady: Bool = LocalMLXVideoService.isRuntimeInstalled
+    @State private var mlxModel: LocalMLXModelOption = .wan22TI2V5BQ8
+    @State private var mlxCustomRepo: String = ""
+    @State private var mlxScope: LocalMLXScope = .activePanel
+    @State private var mlxAspect: VeoAspectRatio = .wide16x9
+    @State private var mlxQuality: LocalMLXQualityPreset = .fast
+    @State private var mlxFrames: Int = 49
+    @State private var mlxDirection: String = ""
+    @State private var mlxIncludeDialogue: Bool = true
+    @State private var mlxAudioLTX: Bool = false
 
     // Google Veo 3.1 state
     @State private var geminiAPIKey: String = ""
@@ -132,13 +145,15 @@ struct MotionVideoExportSheet: View {
 
                     if engine == .localMotion {
                         configurationForm
+                    } else if engine == .freeLocalAI {
+                        localMLXConfigurationForm
                     } else {
                         veoConfigurationForm
                     }
                 }
             }
         }
-        .frame(width: 510)
+        .frame(width: 520)
         .background(Color(red: 0.065, green: 0.068, blue: 0.084))
         .preferredColorScheme(.dark)
         .onAppear {
@@ -150,6 +165,7 @@ struct MotionVideoExportSheet: View {
             establishingShot = vm.establishingShotEnabled
             burnCaptions = vm.showCaptions
             geminiAPIKey = VeoAnimationService.savedAPIKey
+            mlxRuntimeReady = LocalMLXVideoService.isRuntimeInstalled
             switch vm.stageStyle {
             case .spotlight: visualStyle = .spotlight
             case .cleanCrop: visualStyle = .focus
@@ -305,6 +321,198 @@ struct MotionVideoExportSheet: View {
                 .buttonStyle(.plain)
             }
             .padding(.top, 4)
+        }
+        .padding(20)
+    }
+
+    // MARK: - Free Local AI (Apple MLX) Form
+
+    private var mlxClipCount: Int {
+        mlxScope == .activePanel ? 1 : activePagePanelCount
+    }
+
+    private var localMLXConfigurationForm: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            // Runtime status banner
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(mlxRuntimeReady ? Color.green : Color.orange)
+                    .frame(width: 7, height: 7)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(mlxRuntimeReady ? "Apple MLX Video Engine Ready · 100% Free & Offline" : "Free Local AI Engine Not Installed")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text(mlxRuntimeReady
+                         ? (LocalMLXVideoService.isModelDownloaded(for: mlxModel)
+                            ? "Wan 2.2 5B weights cached locally · \(LocalMLXVideoService.systemRAMGB) GB Unified Memory"
+                            : "Zero API keys · First run caches open weights locally (\(LocalMLXVideoService.systemRAMGB) GB RAM)")
+                         : "One-click install into isolated venv (~1 min, no API key or billing needed)")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                if !mlxRuntimeReady {
+                    Button {
+                        installLocalMLXRuntime()
+                    } label: {
+                        Text("Install Engine")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.orange, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(11)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+
+            // 1. Open-Weight Model Picker
+            VStack(alignment: .leading, spacing: 6) {
+                sectionLabel("FREE OPEN-WEIGHT MODEL (APACHE 2.0 / MLX)")
+                pillSegmentedRow(items: LocalMLXModelOption.allCases, selected: mlxModel) { mlxModel = $0 }
+                Text(mlxModel.subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+
+                if mlxModel == .ltx23Custom {
+                    TextField("Hugging Face repo ID or local path (e.g. prince-canuma/LTX-2.3-distilled)", text: $mlxCustomRepo)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+                }
+            }
+
+            // 2. Scope (Active Panel vs Whole Page)
+            VStack(alignment: .leading, spacing: 6) {
+                sectionLabel("SCOPE (PAGE \(vm.cursor.pageIndex + 1) · PANEL \(vm.cursor.panelIndex + 1) OF \(activePagePanelCount))")
+                pillSegmentedRow(items: LocalMLXScope.allCases, selected: mlxScope) { mlxScope = $0 }
+            }
+
+            // 3. Aspect, Quality, Length
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
+                    sectionLabel("ASPECT")
+                    HStack(spacing: 2) {
+                        ForEach(VeoAspectRatio.allCases) { ar in
+                            let isSel = ar == mlxAspect
+                            Button { mlxAspect = ar } label: {
+                                Text(ar.rawValue)
+                                    .font(.system(size: 11, weight: isSel ? .semibold : .medium, design: .monospaced))
+                                    .foregroundStyle(isSel ? .black : .white.opacity(0.75))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 5)
+                                    .background(RoundedRectangle(cornerRadius: 6).fill(isSel ? Color.orange : Color.clear))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(2.5)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    sectionLabel("QUALITY")
+                    pillSegmentedRow(items: LocalMLXQualityPreset.allCases, selected: mlxQuality) { mlxQuality = $0 }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    sectionLabel("LENGTH")
+                    HStack(spacing: 2) {
+                        ForEach([(49, "2s"), (73, "3s"), (97, "4s")], id: \.0) { frames, label in
+                            let isSel = mlxFrames == frames
+                            Button { mlxFrames = frames } label: {
+                                Text(label)
+                                    .font(.system(size: 11, weight: isSel ? .semibold : .medium, design: .monospaced))
+                                    .foregroundStyle(isSel ? .black : .white.opacity(0.75))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 5)
+                                    .background(RoundedRectangle(cornerRadius: 6).fill(isSel ? Color.orange : Color.clear))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(2.5)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+                }
+            }
+
+            // 4. Direction + toggles
+            VStack(alignment: .leading, spacing: 8) {
+                sectionLabel("MOTION DIRECTION (OPTIONAL)")
+                TextField("e.g. billowing cape, glowing energy aura, subtle camera dolly-in…", text: $mlxDirection)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+
+                HStack(spacing: 16) {
+                    Toggle("Use panel OCR dialogue context", isOn: $mlxIncludeDialogue)
+                        .font(.system(size: 11.5))
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+
+                    if mlxModel == .ltx23Custom {
+                        Toggle("Generate AI Audio", isOn: $mlxAudioLTX)
+                            .font(.system(size: 11.5))
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                    }
+                }
+            }
+
+            if let exportError {
+                Text(exportError)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.red.opacity(0.92))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // Footer
+            HStack {
+                let dims = mlxQuality.dimensions(for: mlxAspect)
+                let secsPerClip = Int(round(Double(mlxFrames) / 24.0))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(mlxClipCount) clip\(mlxClipCount == 1 ? "" : "s") · \(dims.width)×\(dims.height) · ~\(mlxClipCount * secsPerClip)s")
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.9))
+                    Text("Free On-Device Apple Silicon GPU (MLX)")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+
+                Button {
+                    chooseDestinationAndGenerateLocalMLX()
+                } label: {
+                    Label("Generate Free AI…", systemImage: "cpu.fill")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(Color.orange, in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .disabled(!mlxRuntimeReady)
+            }
+            .padding(.top, 2)
         }
         .padding(20)
     }
@@ -509,7 +717,9 @@ struct MotionVideoExportSheet: View {
             }
 
             VStack(spacing: 5) {
-                Text(engine == .googleVeo ? "Generating with Google Veo 3.1…" : "Rendering Motion Comic…")
+                Text(engine == .googleVeo
+                     ? "Generating with Google Veo 3.1…"
+                     : (engine == .freeLocalAI ? "Running Free Local AI (Apple MLX)…" : "Rendering Motion Comic…"))
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
                 Text(progressStatus.isEmpty ? "Initializing video encoder…" : progressStatus)
@@ -661,6 +871,105 @@ struct MotionVideoExportSheet: View {
                 await MainActor.run {
                     self.isExporting = false
                 }
+            } catch {
+                await MainActor.run {
+                    self.isExporting = false
+                    self.exportError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func installLocalMLXRuntime() {
+        exportError = nil
+        exportResult = nil
+        progressFraction = 0.05
+        progressStatus = "Installing isolated Apple MLX video runtime…"
+        isExporting = true
+
+        exportTask = Task {
+            do {
+                try await LocalMLXVideoService.installRuntime { prog in
+                    Task { @MainActor in
+                        self.progressFraction = prog.fraction
+                        self.progressStatus = prog.status
+                    }
+                }
+                await MainActor.run {
+                    self.mlxRuntimeReady = LocalMLXVideoService.isRuntimeInstalled
+                    self.isExporting = false
+                }
+            } catch {
+                await MainActor.run {
+                    self.mlxRuntimeReady = LocalMLXVideoService.isRuntimeInstalled
+                    self.isExporting = false
+                    self.exportError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func chooseDestinationAndGenerateLocalMLX() {
+        guard vm.pages.indices.contains(vm.cursor.pageIndex) else {
+            exportError = LocalMLXError.noPanelsAvailable.localizedDescription
+            return
+        }
+
+        let savePanel = NSSavePanel()
+        savePanel.title = "Save Free Local AI Video (Apple MLX)"
+        savePanel.allowedContentTypes = [.mpeg4Movie]
+        let cleanTitle = ComicLibraryService.cleanDisplayTitle(from: vm.bookTitle)
+        let pageNum = vm.cursor.pageIndex + 1
+        let panelNum = vm.cursor.panelIndex + 1
+        let suffix = mlxScope == .activePanel
+            ? " - P\(pageNum) Panel \(panelNum) (Local AI)"
+            : " - Page \(pageNum) (Local AI)"
+        savePanel.nameFieldStringValue = "\(cleanTitle)\(suffix).mp4"
+
+        guard savePanel.runModal() == .OK, let destURL = savePanel.url else { return }
+
+        exportError = nil
+        exportResult = nil
+        progressFraction = 0.02
+        progressStatus = "Preparing panel for Apple MLX (\(mlxModel.rawValue))…"
+        isExporting = true
+
+        let targetPage = vm.pages[vm.cursor.pageIndex]
+        let activeIdx = vm.cursor.panelIndex
+        let opts = LocalMLXExportOptions(
+            model: mlxModel,
+            customModelRepo: mlxCustomRepo,
+            scope: mlxScope,
+            aspectRatio: mlxAspect,
+            quality: mlxQuality,
+            numFrames: mlxFrames,
+            customDirection: mlxDirection,
+            includeDialogueContext: mlxIncludeDialogue,
+            enableAudioForLTX: mlxAudioLTX,
+            detectionSettings: vm.detectionSettings
+        )
+
+        exportTask = Task {
+            do {
+                let res = try await LocalMLXVideoService.generateAndExport(
+                    page: targetPage,
+                    activePanelIndex: activeIdx,
+                    options: opts,
+                    to: destURL
+                ) { prog in
+                    Task { @MainActor in
+                        self.progressFraction = prog.fraction
+                        self.progressStatus = prog.status
+                    }
+                }
+                await MainActor.run {
+                    self.isExporting = false
+                    self.exportResult = res
+                }
+            } catch LocalMLXError.cancelled {
+                await MainActor.run { self.isExporting = false }
+            } catch is CancellationError {
+                await MainActor.run { self.isExporting = false }
             } catch {
                 await MainActor.run {
                     self.isExporting = false

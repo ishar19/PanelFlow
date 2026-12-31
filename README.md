@@ -142,7 +142,8 @@ open ./PanelFlow.app
 - **Auto-Play Slideshow** (`Space`): Advances panel-by-panel using Apple Vision OCR word-count smart pacing (or fixed dwell time).
 - **Motion Video Export** (`⇧⌘E`):
   - **Local Motion (Free · On-Device):** Renders comic panels into a `.mp4` (H.264) motion comic with smooth Ken Burns pans and optional burned-in OCR captions.
-  - **AI Video (Google Veo 3.1):** Sends detected comic panels to Google Veo 3.1 (`veo-3.1-fast-generate-001` / `veo-3.1-generate-001`) via your Gemini API key (or `GEMINI_API_KEY` env var) for **Active Panel** animation, **Panel → Next** first/last-frame interpolation, or **Whole Page** multi-clip stitching with native synchronized audio.
+  - **Free Local AI (Apple MLX · Zero API Key):** Runs open-weight **Wan 2.2 TI2V-5B (8-bit, Apache 2.0)** or custom **LTX-2.3** locally on Apple Silicon Metal via `mlx-video` (one-click **Install Engine** in the UI or `./Scripts/setup_local_video.sh`).
+  - **Veo 3.1 Cloud (Google Gemini API):** Sends detected comic panels to Google Veo 3.1 (`veo-3.1-fast-generate-001` / `veo-3.1-generate-001`) via your Gemini API key (or `GEMINI_API_KEY` env var) for **Active Panel** animation, **Panel → Next** first/last-frame interpolation, or **Whole Page** multi-clip stitching with native synchronized audio.
 - **Comic Wiki:** Built-in 100-title curated guide (34 Standalone, 32 Events, 34 Series) with verified **Era / Continuity** tags and phase-by-phase reading orders.
 
 ### Key Shortcuts (macOS)
@@ -181,6 +182,7 @@ PanelFlow/
 │   ├── build_app.sh                               # Universal (arm64 + x86_64) release bundle + ad-hoc codesign
 │   ├── build_dmg.sh                               # UDZO DMG packager with /Applications symlink
 │   ├── build_android.sh                           # Zero-Gradle JDK17 + aapt2/d8/apksigner APK builder
+│   ├── setup_local_video.sh                       # Installs isolated Apple MLX (mlx-video) runtime for Free Local AI
 │   └── generate_icon.swift                        # Procedural macOS AppIcon.icns generator
 ├── Resources/Models/
 │   ├── NOTICE                                     # Apache 2.0 attribution for forkger/manga-panel-rfdetr
@@ -195,6 +197,7 @@ PanelFlow/
 │   │   ├── PanelDetector.swift                    # Hybrid Core ML + classical gutter detection & LTR/RTL sort
 │   │   ├── OCREngine.swift                        # Apple Vision OCR & speech-bubble pacing
 │   │   ├── MotionVideoExporter.swift              # AVAssetWriter H.264 MP4 motion comic renderer
+│   │   ├── LocalMLXVideoService.swift             # Free on-device Apple MLX (Wan 2.2 / LTX-2.3) video runner
 │   │   ├── VeoAnimationService.swift              # Google Veo 3.1 Gemini REST client & AVFoundation clip stitcher
 │   │   ├── NeonCloudSyncService.swift             # Neon HTTPS /sql client (Read-Only & Admin detection)
 │   │   ├── ComicLibraryService.swift              # Folder scanner, cover extraction, OpenPanel delegate

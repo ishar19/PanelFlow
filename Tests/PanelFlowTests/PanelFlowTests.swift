@@ -480,6 +480,63 @@ final class PanelFlowTests: XCTestCase {
         XCTAssertEqual(rep.pixelsHigh, 720)
     }
 
+    func testLocalMLXArgumentsFrameAlignmentAndProgressParsing() throws {
+        // 1. Wan 2.2 argument builder aligns frames to 4n+1 and sets comic-safe negative prompt
+        let wanArgs = LocalMLXVideoService.buildWanArguments(
+            modelDir: URL(fileURLWithPath: "/tmp/wan"),
+            prompt: "Animate cape",
+            imageURL: URL(fileURLWithPath: "/tmp/p1.png"),
+            outputURL: URL(fileURLWithPath: "/tmp/out.mp4"),
+            width: 576,
+            height: 320,
+            numFrames: 50,
+            steps: 18,
+            useConservativeTiling: true
+        )
+        XCTAssertTrue(wanArgs.contains("49"), "Wan 2.2 frames must snap to 4n+1 (50 -> 49)")
+        XCTAssertTrue(wanArgs.contains("conservative"))
+        XCTAssertTrue(wanArgs.contains(LocalMLXVideoService.comicNegativePrompt))
+
+        // 2. LTX-2.3 argument builder aligns frames to 8n+1 and includes end-image & audio when requested
+        let ltxArgs = LocalMLXVideoService.buildLTXArguments(
+            modelRepo: "prince-canuma/LTX-2.3-distilled",
+            prompt: "Transition",
+            imageURL: URL(fileURLWithPath: "/tmp/p1.png"),
+            endImageURL: URL(fileURLWithPath: "/tmp/p2.png"),
+            outputURL: URL(fileURLWithPath: "/tmp/out.mp4"),
+            width: 768,
+            height: 448,
+            numFrames: 50,
+            enableAudio: true,
+            useConservativeTiling: true
+        )
+        XCTAssertTrue(ltxArgs.contains("49"), "LTX-2 frames must snap to 8n+1 (50 -> 49)")
+        XCTAssertTrue(ltxArgs.contains("--end-image"))
+        XCTAssertTrue(ltxArgs.contains("--audio"))
+
+        // 3. Progress parser extracts tqdm denoising steps
+        let prog = try XCTUnwrap(LocalMLXVideoService.parseStepProgress("Denoising:  48%|████▊     | 12/25 [00:24<00:26]"))
+        XCTAssertEqual(prog.current, 12)
+        XCTAssertEqual(prog.total, 25)
+        XCTAssertEqual(prog.fraction, 0.48, accuracy: 0.001)
+
+        // 4. Panel PNG framing matches exact target dimensions
+        let png = makeTinyTestPNG(width: 800, height: 1200)
+        let pageURL = FileManager.default.temporaryDirectory.appendingPathComponent("mlx-page-\(UUID().uuidString).png")
+        try png.write(to: pageURL)
+        defer { try? FileManager.default.removeItem(at: pageURL) }
+
+        let framed = try XCTUnwrap(LocalMLXVideoService.preparePanelFramePNG(
+            pageURL: pageURL,
+            panelRect: NormalizedRect(x: 0.05, y: 0.10, width: 0.45, height: 0.35),
+            width: 576,
+            height: 320
+        ))
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: framed))
+        XCTAssertEqual(rep.pixelsWide, 576)
+        XCTAssertEqual(rep.pixelsHigh, 320)
+    }
+
     // MARK: - Helpers for RAR4 CBR Unit Testing
 
     private func makeTinyTestPNG(width: Int, height: Int) -> Data {
