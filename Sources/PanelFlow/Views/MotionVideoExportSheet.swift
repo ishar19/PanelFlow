@@ -7,6 +7,12 @@ struct MotionVideoExportSheet: View {
     @ObservedObject var vm: ComicReaderViewModel
     @Environment(\.dismiss) private var dismiss
 
+    enum ExportEngine: String, CaseIterable, Identifiable {
+        case localMotion = "Local Motion"
+        case googleVeo = "AI Video (Veo 3.1)"
+        var id: String { rawValue }
+    }
+
     enum PageScope: String, CaseIterable, Identifiable {
         case currentPage = "Current Page"
         case customRange = "Page Range"
@@ -14,6 +20,9 @@ struct MotionVideoExportSheet: View {
         var id: String { rawValue }
     }
 
+    @State private var engine: ExportEngine = .localMotion
+
+    // Local Motion state
     @State private var scope: PageScope = .currentPage
     @State private var startPage: Int = 1
     @State private var endPage: Int = 1
@@ -23,6 +32,16 @@ struct MotionVideoExportSheet: View {
     @State private var kenBurns: Bool = true
     @State private var establishingShot: Bool = false
     @State private var burnCaptions: Bool = false
+
+    // Google Veo 3.1 state
+    @State private var geminiAPIKey: String = ""
+    @State private var veoModel: VeoModelOption = .fast
+    @State private var veoMode: VeoAnimationMode = .activePanel
+    @State private var veoAspect: VeoAspectRatio = .wide16x9
+    @State private var veoResolution: VeoResolution = .p720
+    @State private var veoDuration: Int = 6
+    @State private var veoDirection: String = ""
+    @State private var veoIncludeDialogue: Bool = true
 
     @State private var isExporting: Bool = false
     @State private var progressFraction: Double = 0.0
@@ -102,10 +121,24 @@ struct MotionVideoExportSheet: View {
             } else if isExporting {
                 exportingView
             } else {
-                configurationForm
+                VStack(spacing: 0) {
+                    // Engine switcher: Local on-device Motion vs. Google Veo 3.1 AI Video
+                    pillSegmentedRow(items: ExportEngine.allCases, selected: engine) {
+                        engine = $0
+                        exportError = nil
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 14)
+
+                    if engine == .localMotion {
+                        configurationForm
+                    } else {
+                        veoConfigurationForm
+                    }
+                }
             }
         }
-        .frame(width: 480)
+        .frame(width: 510)
         .background(Color(red: 0.065, green: 0.068, blue: 0.084))
         .preferredColorScheme(.dark)
         .onAppear {
@@ -116,6 +149,7 @@ struct MotionVideoExportSheet: View {
             kenBurns = vm.kenBurnsEnabled
             establishingShot = vm.establishingShotEnabled
             burnCaptions = vm.showCaptions
+            geminiAPIKey = VeoAnimationService.savedAPIKey
             switch vm.stageStyle {
             case .spotlight: visualStyle = .spotlight
             case .cleanCrop: visualStyle = .focus
@@ -275,6 +309,186 @@ struct MotionVideoExportSheet: View {
         .padding(20)
     }
 
+    // MARK: - Google Veo 3.1 AI Video Form
+
+    private var activePagePanelCount: Int {
+        guard vm.pages.indices.contains(vm.cursor.pageIndex) else { return 0 }
+        return max(1, vm.pages[vm.cursor.pageIndex].panels.count)
+    }
+
+    private var veoClipCount: Int {
+        switch veoMode {
+        case .activePanel, .panelToPanel: return 1
+        case .currentPage: return activePagePanelCount
+        }
+    }
+
+    private var effectiveVeoDuration: Int {
+        veoMode == .panelToPanel ? 8 : veoDuration
+    }
+
+    private var veoConfigurationForm: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // 1. Gemini API Key
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    sectionLabel("GEMINI API KEY")
+                    Spacer()
+                    Button {
+                        if let url = URL(string: "https://aistudio.google.com/apikey") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("Get API Key")
+                            Image(systemName: "arrow.up.right.square")
+                        }
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.orange)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                SecureField("AIzaSy… (saved locally on this Mac only)", text: $geminiAPIKey)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, design: .monospaced))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.10), lineWidth: 1))
+            }
+
+            // 2. Animation Scope (Active Panel / Panel → Next / Whole Page)
+            VStack(alignment: .leading, spacing: 6) {
+                sectionLabel("ANIMATION MODE (PAGE \(vm.cursor.pageIndex + 1) · PANEL \(vm.cursor.panelIndex + 1) OF \(activePagePanelCount))")
+                pillSegmentedRow(items: VeoAnimationMode.allCases, selected: veoMode) { veoMode = $0 }
+                Text(veoMode.subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // 3. Veo Model
+            VStack(alignment: .leading, spacing: 6) {
+                sectionLabel("MODEL")
+                pillSegmentedRow(items: VeoModelOption.allCases, selected: veoModel) { veoModel = $0 }
+                Text(veoModel.subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+
+            // 4. Aspect, Resolution, Clip Duration
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
+                    sectionLabel("ASPECT")
+                    HStack(spacing: 2) {
+                        ForEach(VeoAspectRatio.allCases) { ar in
+                            let isSel = ar == veoAspect
+                            Button { veoAspect = ar } label: {
+                                Text(ar.rawValue)
+                                    .font(.system(size: 11, weight: isSel ? .semibold : .medium, design: .monospaced))
+                                    .foregroundStyle(isSel ? .black : .white.opacity(0.75))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 5)
+                                    .background(RoundedRectangle(cornerRadius: 6).fill(isSel ? Color.orange : Color.clear))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(2.5)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    sectionLabel("RES")
+                    pillSegmentedRow(items: VeoResolution.allCases, selected: veoResolution) { veoResolution = $0 }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    sectionLabel("CLIP LENGTH")
+                    HStack(spacing: 2) {
+                        ForEach([4, 6, 8], id: \.self) { secs in
+                            let isSel = effectiveVeoDuration == secs
+                            let disabled = veoMode == .panelToPanel && secs != 8
+                            Button { veoDuration = secs } label: {
+                                Text("\(secs)s")
+                                    .font(.system(size: 11, weight: isSel ? .semibold : .medium, design: .monospaced))
+                                    .foregroundStyle(isSel ? .black : (disabled ? .secondary.opacity(0.4) : .white.opacity(0.75)))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 5)
+                                    .background(RoundedRectangle(cornerRadius: 6).fill(isSel ? Color.orange : Color.clear))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(disabled)
+                        }
+                    }
+                    .padding(2.5)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+                }
+            }
+
+            // 5. Creative Direction + OCR Context Toggle
+            VStack(alignment: .leading, spacing: 8) {
+                sectionLabel("MOTION & AUDIO DIRECTION (OPTIONAL)")
+                TextField("e.g. dramatic rain, billowing cape, glowing energy, cinematic camera push…", text: $veoDirection)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+
+                Toggle("Include panel OCR dialogue as scene context", isOn: $veoIncludeDialogue)
+                    .font(.system(size: 11.5))
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+            }
+
+            if let exportError {
+                Text(exportError)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.red.opacity(0.92))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // Footer
+            HStack {
+                let totalSecs = veoClipCount * effectiveVeoDuration
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(veoClipCount) Veo clip\(veoClipCount == 1 ? "" : "s") · ~\(totalSecs)s total")
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.9))
+                    Text("Cloud GPU · Native Audio MP4")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+
+                Button {
+                    chooseDestinationAndGenerateVeo()
+                } label: {
+                    Label("Generate with Veo…", systemImage: "sparkles")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(Color.orange, in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .disabled(geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(.top, 2)
+        }
+        .padding(20)
+    }
+
     // MARK: - Live Exporting View
 
     private var exportingView: some View {
@@ -295,15 +509,16 @@ struct MotionVideoExportSheet: View {
             }
 
             VStack(spacing: 5) {
-                Text("Rendering Motion Comic…")
+                Text(engine == .googleVeo ? "Generating with Google Veo 3.1…" : "Rendering Motion Comic…")
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
                 Text(progressStatus.isEmpty ? "Initializing video encoder…" : progressStatus)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
 
-            Button("Cancel Export") {
+            Button("Cancel") {
                 exportTask?.cancel()
                 isExporting = false
             }
@@ -443,6 +658,90 @@ struct MotionVideoExportSheet: View {
                     self.exportResult = res
                 }
             } catch MotionVideoExportError.cancelled {
+                await MainActor.run {
+                    self.isExporting = false
+                }
+            } catch {
+                await MainActor.run {
+                    self.isExporting = false
+                    self.exportError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func chooseDestinationAndGenerateVeo() {
+        let trimmedKey = geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else {
+            exportError = VeoError.missingAPIKey.localizedDescription
+            return
+        }
+        guard vm.pages.indices.contains(vm.cursor.pageIndex) else {
+            exportError = VeoError.noPanelsAvailable.localizedDescription
+            return
+        }
+
+        // Persist API key locally on this Mac only (never bundled in DMG/app)
+        VeoAnimationService.savedAPIKey = trimmedKey
+
+        let savePanel = NSSavePanel()
+        savePanel.title = "Save Google Veo AI Video"
+        savePanel.allowedContentTypes = [.mpeg4Movie]
+        let cleanTitle = ComicLibraryService.cleanDisplayTitle(from: vm.bookTitle)
+        let pageNum = vm.cursor.pageIndex + 1
+        let panelNum = vm.cursor.panelIndex + 1
+        let suffix: String
+        switch veoMode {
+        case .activePanel: suffix = " - P\(pageNum) Panel \(panelNum) (Veo)"
+        case .panelToPanel: suffix = " - P\(pageNum) Panel \(panelNum)-\(panelNum + 1) (Veo)"
+        case .currentPage: suffix = " - Page \(pageNum) (Veo)"
+        }
+        savePanel.nameFieldStringValue = "\(cleanTitle)\(suffix).mp4"
+
+        guard savePanel.runModal() == .OK, let destURL = savePanel.url else { return }
+
+        exportError = nil
+        exportResult = nil
+        progressFraction = 0.02
+        progressStatus = "Preparing comic panel for Google Veo 3.1…"
+        isExporting = true
+
+        let targetPage = vm.pages[vm.cursor.pageIndex]
+        let activeIdx = vm.cursor.panelIndex
+        let opts = VeoExportOptions(
+            apiKey: trimmedKey,
+            model: veoModel,
+            mode: veoMode,
+            aspectRatio: veoAspect,
+            resolution: veoResolution,
+            durationSeconds: effectiveVeoDuration,
+            customDirection: veoDirection,
+            includeDialogueContext: veoIncludeDialogue,
+            detectionSettings: vm.detectionSettings
+        )
+
+        exportTask = Task {
+            do {
+                let res = try await VeoAnimationService.generateAndExport(
+                    page: targetPage,
+                    activePanelIndex: activeIdx,
+                    options: opts,
+                    to: destURL
+                ) { prog in
+                    Task { @MainActor in
+                        self.progressFraction = prog.fraction
+                        self.progressStatus = prog.status
+                    }
+                }
+                await MainActor.run {
+                    self.isExporting = false
+                    self.exportResult = res
+                }
+            } catch VeoError.cancelled {
+                await MainActor.run {
+                    self.isExporting = false
+                }
+            } catch is CancellationError {
                 await MainActor.run {
                     self.isExporting = false
                 }

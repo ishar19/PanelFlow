@@ -140,7 +140,9 @@ open ./PanelFlow.app
 - **Focus** (`2`): Crops cleanly to the active panel.
 - **Normal** (`3`): Full-page reading with **Fit Height**, **Fit Width** (scrollable), and **Two-Page Spread** (`⌘D`).
 - **Auto-Play Slideshow** (`Space`): Advances panel-by-panel using Apple Vision OCR word-count smart pacing (or fixed dwell time).
-- **Motion Video Export** (`⇧⌘E`): Renders comic panels into a `.mp4` (H.264) motion comic with optional Ken Burns pans and burned-in captions.
+- **Motion Video Export** (`⇧⌘E`):
+  - **Local Motion (Free · On-Device):** Renders comic panels into a `.mp4` (H.264) motion comic with smooth Ken Burns pans and optional burned-in OCR captions.
+  - **AI Video (Google Veo 3.1):** Sends detected comic panels to Google Veo 3.1 (`veo-3.1-fast-generate-001` / `veo-3.1-generate-001`) via your Gemini API key (or `GEMINI_API_KEY` env var) for **Active Panel** animation, **Panel → Next** first/last-frame interpolation, or **Whole Page** multi-clip stitching with native synchronized audio.
 - **Comic Wiki:** Built-in 100-title curated guide (34 Standalone, 32 Events, 34 Series) with verified **Era / Continuity** tags and phase-by-phase reading orders.
 
 ### Key Shortcuts (macOS)
@@ -193,6 +195,7 @@ PanelFlow/
 │   │   ├── PanelDetector.swift                    # Hybrid Core ML + classical gutter detection & LTR/RTL sort
 │   │   ├── OCREngine.swift                        # Apple Vision OCR & speech-bubble pacing
 │   │   ├── MotionVideoExporter.swift              # AVAssetWriter H.264 MP4 motion comic renderer
+│   │   ├── VeoAnimationService.swift              # Google Veo 3.1 Gemini REST client & AVFoundation clip stitcher
 │   │   ├── NeonCloudSyncService.swift             # Neon HTTPS /sql client (Read-Only & Admin detection)
 │   │   ├── ComicLibraryService.swift              # Folder scanner, cover extraction, OpenPanel delegate
 │   │   ├── ReadingHistoryStore.swift              # Local recents, progress, bookmarks, favorites

@@ -415,6 +415,71 @@ final class PanelFlowTests: XCTestCase {
         XCTAssertFalse(encoded.base64.isEmpty)
     }
 
+    func testVeoRequestBuildingOperationParsingAndPanelFraming() throws {
+        // 1. Single-panel Veo 3.1 request payload uses Vertex/predictLongRunning bytesBase64Encoded schema
+        let singleData = try VeoAnimationService.buildRequestBody(
+            prompt: "Animate panel",
+            firstFrameBase64: "QUJD",
+            lastFrameBase64: nil,
+            aspectRatio: .wide16x9,
+            resolution: .p720,
+            durationSeconds: 6
+        )
+        let singleJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: singleData) as? [String: Any])
+        let singleInstances = try XCTUnwrap(singleJSON["instances"] as? [[String: Any]])
+        let singleImage = try XCTUnwrap(singleInstances[0]["image"] as? [String: Any])
+        XCTAssertEqual(singleImage["bytesBase64Encoded"] as? String, "QUJD")
+        XCTAssertEqual(singleImage["mimeType"] as? String, "image/jpeg")
+        XCTAssertNil(singleInstances[0]["lastFrame"])
+        let singleParams = try XCTUnwrap(singleJSON["parameters"] as? [String: Any])
+        XCTAssertEqual(singleParams["durationSeconds"] as? Int, 6)
+        XCTAssertEqual(singleParams["aspectRatio"] as? String, "16:9")
+
+        // 2. Panel-to-Panel bridge includes lastFrame and enforces 8s duration requirement
+        let bridgeData = try VeoAnimationService.buildRequestBody(
+            prompt: "Transition",
+            firstFrameBase64: "QUJD",
+            lastFrameBase64: "REVF",
+            aspectRatio: .vertical9x16,
+            resolution: .p1080,
+            durationSeconds: 4
+        )
+        let bridgeJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: bridgeData) as? [String: Any])
+        let bridgeInstances = try XCTUnwrap(bridgeJSON["instances"] as? [[String: Any]])
+        let lastFrame = try XCTUnwrap(bridgeInstances[0]["lastFrame"] as? [String: Any])
+        XCTAssertEqual(lastFrame["bytesBase64Encoded"] as? String, "REVF")
+        let bridgeParams = try XCTUnwrap(bridgeJSON["parameters"] as? [String: Any])
+        XCTAssertEqual(bridgeParams["durationSeconds"] as? Int, 8, "Veo lastFrame interpolation requires 8s duration")
+        XCTAssertEqual(bridgeParams["aspectRatio"] as? String, "9:16")
+
+        // 3. Operation response parsing: pending, completed, and failed
+        let pending = try VeoAnimationService.parseOperationResponse(data: Data(#"{"name":"operations/123","done":false}"#.utf8))
+        XCTAssertEqual(pending, .pending)
+
+        let doneJSON = #"{"done":true,"response":{"generateVideoResponse":{"generatedSamples":[{"video":{"uri":"https://generativelanguage.googleapis.com/v1beta/files/vid123:download?alt=media"}}]}}}"#
+        let completed = try VeoAnimationService.parseOperationResponse(data: Data(doneJSON.utf8))
+        XCTAssertEqual(completed, .completed(videoURI: URL(string: "https://generativelanguage.googleapis.com/v1beta/files/vid123:download?alt=media")!))
+
+        let errJSON = #"{"done":true,"error":{"code":400,"message":"Quota exceeded"}}"#
+        let failed = try VeoAnimationService.parseOperationResponse(data: Data(errJSON.utf8))
+        XCTAssertEqual(failed, .failed(message: "Quota exceeded"))
+
+        // 4. Panel cropping & aspect-ratio framing produces exact target JPEG dimensions without stretching
+        let png = makeTinyTestPNG(width: 900, height: 1200)
+        let pageURL = FileManager.default.temporaryDirectory.appendingPathComponent("veo-page-\(UUID().uuidString).png")
+        try png.write(to: pageURL)
+        defer { try? FileManager.default.removeItem(at: pageURL) }
+
+        let wideJPEG = try XCTUnwrap(VeoAnimationService.preparePanelFrameJPEG(
+            pageURL: pageURL,
+            panelRect: NormalizedRect(x: 0.05, y: 0.05, width: 0.45, height: 0.40),
+            aspectRatio: .wide16x9
+        ))
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: wideJPEG))
+        XCTAssertEqual(rep.pixelsWide, 1280)
+        XCTAssertEqual(rep.pixelsHigh, 720)
+    }
+
     // MARK: - Helpers for RAR4 CBR Unit Testing
 
     private func makeTinyTestPNG(width: Int, height: Int) -> Data {
