@@ -1,0 +1,26 @@
+# macOS / SwiftPM build artifacts
+.build/
+.swiftpm/
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+
+# Packaged release deliverables (published via GitHub Releases)
+PanelFlow.app/
+PanelFlow.dmg
+PanelFlow.apk
+PanelFlow.apk.idsig
+
+# Large Core ML model weights (bundled in PanelFlow.dmg & attached to GitHub Releases; keep NOTICE)
+Resources/Models/*.mlmodelc/
+Resources/Models/*.mlpackage/
+Resources/Models/*.tar.gz
+
+# Android signing keys (generated locally by Scripts/build_android.sh)
+*.keystore
+*.jks
+
+# OS & editor junk
+.DS_Store
+.vscode/
+.idea/
